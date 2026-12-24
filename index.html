@@ -15,7 +15,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #total{font-size:34px;font-weight:600}small{color:var(--dim)}
 button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:40px}
 button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .mk{background:var(--panel);border-radius:6px;padding:7px}.mk b{display:block}
 svg{width:100%;height:30px;display:block}
@@ -34,9 +34,9 @@ td.l{background:var(--up)}td.s{background:var(--dn)}
 <script>
 const M=[['Bitcoin','BTC'],['Ether','ETH'],['Solana','SOL'],['XRP','XRP'],['Dogecoin','DOGE'],['Cardano','ADA'],['Chainlink','LINK'],['Litecoin','LTC'],['Gold token','PAXG']].map(([n,t])=>({n,t,p:0,h:[],c:0,at:0}));
 const FEE=.006,SIZE=50/108,KEY='desk50',API='https://api.exchange.coinbase.com/products/';
-const A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([s,w])=>A.push({n:n+' '+s,k,w,on:true,q:Array(9).fill(0),pl:0,cost:Array(9).fill(0)})));
+const A=[];['Trend','Reversal','Breakout','News'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([s,w])=>A.push({n:n+' '+s,k,w,on:true,q:Array(9).fill(0),pl:0,cost:Array(9).fill(0)})));
 let S={cash:50,running:true,log:[]},tab=location.hash.slice(1),status='Connecting to Coinbase…';
-if(!['agents','log'].includes(tab))tab='markets';
+if(!['agents','log','news'].includes(tab))tab='markets';
 try{const d=JSON.parse(localStorage.getItem(KEY));if(d){S=d.S;d.A.forEach((x,i)=>Object.assign(A[i],x))}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({S,A:A.map(({on,q,pl,cost})=>({on,q,pl,cost}))}))}catch(e){}};
 const $=id=>document.getElementById(id),cls=x=>x<0?'dn':'up';
@@ -57,13 +57,35 @@ function signal(a,h){
  if(a.k==2)return p>Math.max(...prev)?true:p<Math.min(...prev)?false:null;
  return p/x[0]>1.004?true:p<x[0]?false:null;
 }
+let heads=[],newsAt=0,fg=null,score=Array(9).fill(0),newsMsg='Loading news…';
+const NAMES=[/bitcoin|\bbtc\b/i,/ethereum|\bether\b/i,/solana/i,/\bxrp\b|ripple/i,/dogecoin/i,/cardano/i,/chainlink/i,/litecoin/i,/pax gold|\bpaxg\b|gold price/i];
+const GOOD=/surg|rall(y|ie)|soar|jump|gain|approv|adopt|record high|bullish|partnership|inflow|upgrade/gi,BAD=/crash|plung|slump|fall|drop|hack|exploit|lawsuit|\bban|bearish|outflow|fraud|sell-?off/gi;
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const newsOk=()=>Date.now()-newsAt<1200000;
+async function news(){
+ try{const r=await fetch('https://api.alternative.me/fng/');const d=(await r.json()).data[0];fg={v:+d.value,l:d.value_classification}}catch(e){fg=null}
+ try{
+  const q='(bitcoin OR ethereum OR solana OR ripple OR dogecoin OR cardano OR chainlink OR litecoin OR "gold price") sourcelang:english';
+  const r=await fetch('https://api.gdeltproject.org/api/v2/doc/doc?mode=ArtList&format=json&sort=DateDesc&timespan=6h&maxrecords=100&query='+encodeURIComponent(q));
+  if(!r.ok)throw 0;
+  const seen=new Set();
+  heads=(await r.json()).articles.filter(a=>!seen.has(a.title)&&seen.add(a.title)).map(a=>({t:a.title,d:a.domain,s:(a.title.match(GOOD)||[]).length-(a.title.match(BAD)||[]).length}));
+  score=NAMES.map(re=>heads.filter(h=>re.test(h.t)).reduce((n,h)=>n+Math.sign(h.s),0));
+  newsAt=Date.now();newsMsg='News updated '+new Date().toLocaleTimeString();
+ }catch(e){newsMsg='News feed unavailable. News agents wait once headlines are 20 minutes old.'}
+ render();setTimeout(news,300000);
+}
 async function load(m,j){
  try{
   const r=await fetch(API+m.t+'-USD/candles?granularity=60');if(!r.ok)throw 0;
   const d=(await r.json()).slice(0,60).reverse();
   m.h=d.map(c=>c[4]);m.p=m.h.at(-1);m.at=Date.now();
   const closed=d.filter(c=>c[0]+60<=Date.now()/1000),last=closed.at(-1)[0];
-  if(S.running&&last!==m.c&&Date.now()/1000-last<300){m.c=last;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));if(s!==null)trade(a,j,s)})}
+  if(S.running&&last!==m.c&&Date.now()/1000-last<300){m.c=last;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));let v=s;
+   if(a.k==3){const need=a.w==8?1:a.w==20?2:3;v=!newsOk()?null:score[j]>=need?true:score[j]<0?false:null}
+   if(v===true&&newsOk()&&score[j]<0)v=null;
+   if(v===true&&fg&&fg.v>80)v=null;
+   if(v!==null)trade(a,j,v)})}
   return true;
  }catch(e){return false}
 }
@@ -86,16 +108,18 @@ function render(){
   o+='<table><tr><th style="width:92px">Agent</th>'+M.map(m=>`<th>${m.t}</th>`).join('')+'</tr>'+A.map(a=>`<tr><th>${a.n}</th>`+a.q.map(q=>`<td class="${q?'l':''}" aria-label="${q?'holding':'none'}"></td>`).join('')+'</tr>').join('')+'</table><small>Blue means the agent is holding that market.</small>';
  }else if(tab=='agents'){
   o=A.map((a,i)=>`<div class="row"><span><b>${a.n}</b><br><small>${a.q.filter(Boolean).length} of 9 held. Closed-trade result:</small></span><span class="${cls(a.pl)}">${money(a.pl)}</span><button data-a="${i}">${a.on?'Stop':'Start'}</button></div>`).join('');
+ }else if(tab=='news'){
+  o='<p>'+esc(newsMsg)+(fg?'<br>Crypto fear and greed: '+fg.v+' of 100, '+esc(fg.l):'')+'</p>'+heads.slice(0,30).map(h=>`<div class="row"><span>${esc(h.t)}<br><small>${esc(h.d)}</small></span><span class="${cls(h.s)}">${h.s>0?'Good':h.s<0?'Bad':'Neutral'}</span></div>`).join('');
  }else o=S.log.map(l=>`<div class="row">${l}</div>`).join('')||'<p>No trades yet.</p>';
  $('view').innerHTML=o;
  $('nav').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t==tab));
 }
 const stop=a=>{a.q.forEach((q,j)=>trade(a,j,false));a.on=false};
-$('nav').innerHTML=['markets','agents','log'].map(t=>`<button data-t="${t}">${{markets:'Markets',agents:'Agents',log:'Trade log'}[t]}</button>`).join('');
+$('nav').innerHTML=['markets','agents','news','log'].map(t=>`<button data-t="${t}">${{markets:'Markets',agents:'Agents',news:'News',log:'Trade log'}[t]}</button>`).join('');
 $('nav').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;location.hash=t;render()}};
 $('run').onclick=()=>{S.running=!S.running;save();render()};
 $('flat').onclick=()=>{A.forEach(stop);save();render()};
 $('reset').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
 $('view').onclick=e=>{const i=e.target.dataset.a;if(i===undefined)return;const a=A[i];a.on?stop(a):a.on=true;save();render()};
-render();poll();
+render();news();poll();
 </script></body></html>
