@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Twelve Desk: $50 paper trading</title>
+<meta name="claude:search" content="A mobile paper-trading terminal simulator. Twelve rule-based agents watch nine markets on live Coinbase crypto prices with a fake $50. You can follow profit and loss, see each agent's positions in a grid, pause agents and close all positions.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--panel:#fff;--ink:#132238;--dim:#5c6b80;--line:#d3dce6;--up:#0a66c2;--dn:#b45309;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1c2e;--panel:#172840;--ink:#e8eef7;--dim:#93a4bd;--line:#2a3d59;--up:#5cb3ff;--dn:#ffad4d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1c2e;--panel:#172840;--ink:#e8eef7;--dim:#93a4bd;--line:#2a3d59;--up:#5cb3ff;--dn:#ffad4d;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.35 'IBM Plex Sans Condensed','Arial Narrow',sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:520px;margin:auto;padding:12px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#total{font-size:34px;font-weight:600}small{color:var(--dim)}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:40px}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mk{background:var(--panel);border-radius:6px;padding:7px}.mk b{display:block}
+svg{width:100%;height:30px;display:block}
+.up{color:var(--up)}.dn{color:var(--dn)}
+table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:14px;font-size:12px}
+td,th{border:2px solid var(--bg);height:22px;text-align:center;padding:0;font-weight:400;background:var(--panel);overflow:hidden}
+td.l{background:var(--up)}td.s{background:var(--dn)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row span:nth-child(2){margin-left:auto}
+</style></head><body><main>
+<header><div><small>Practice account</small><div id="total">$50.00</div><small id="sub"></small></div>
+<div><button id="run">Pause</button> <button id="flat">Close all</button></div></header>
+<small>Fake money, no real orders. Assumes a 0.6% fee per trade.</small><br><small id="status"></small>
+<nav id="nav"></nav><section id="view"></section>
+<p><button id="reset">Reset to $50</button></p></main>
+<script>
+const M=[['Bitcoin','BTC'],['Ether','ETH'],['Solana','SOL'],['XRP','XRP'],['Dogecoin','DOGE'],['Cardano','ADA'],['Chainlink','LINK'],['Litecoin','LTC'],['Gold token','PAXG']].map(([n,t])=>({n,t,p:0,h:[],c:0,at:0}));
+const FEE=.006,SIZE=50/108,KEY='desk50',API='https://api.exchange.coinbase.com/products/';
+const A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([s,w])=>A.push({n:n+' '+s,k,w,on:true,q:Array(9).fill(0),pl:0,cost:Array(9).fill(0)})));
+let S={cash:50,running:true,log:[]},tab=location.hash.slice(1),status='Connecting to Coinbase…';
+if(!['agents','log'].includes(tab))tab='markets';
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d){S=d.S;d.A.forEach((x,i)=>Object.assign(A[i],x))}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({S,A:A.map(({on,q,pl,cost})=>({on,q,pl,cost}))}))}catch(e){}};
+const $=id=>document.getElementById(id),cls=x=>x<0?'dn':'up';
+const money=x=>(x<0?'−$':'+$')+Math.abs(x).toFixed(2);
+const price=x=>x.toLocaleString('en-US',{maximumFractionDigits:x<10?4:2});
+const note=t=>{S.log.unshift(new Date().toLocaleTimeString()+'  '+t);S.log.length=Math.min(S.log.length,60)};
+const fresh=m=>Date.now()-m.at<30000;
+function trade(a,j,buy){
+ const m=M[j];if(!fresh(m))return false;
+ if(buy){if(a.q[j]||S.cash<SIZE)return;a.q[j]=SIZE*(1-FEE)/m.p;a.cost[j]=SIZE;S.cash-=SIZE;note(a.n+' bought '+m.t+' at '+price(m.p))}
+ else{if(!a.q[j])return;const v=a.q[j]*m.p*(1-FEE);S.cash+=v;a.pl+=v-a.cost[j];a.q[j]=0;note(a.n+' sold '+m.t+' at '+price(m.p))}
+}
+function signal(a,h){
+ const x=h.slice(-a.w);if(x.length<a.w)return null;
+ const p=x.at(-1),avg=x.reduce((s,v)=>s+v)/x.length,prev=x.slice(0,-1);
+ if(a.k==0)return p>avg*1.002?true:p<avg?false:null;
+ if(a.k==1)return p<avg*.996?true:p>=avg?false:null;
+ if(a.k==2)return p>Math.max(...prev)?true:p<Math.min(...prev)?false:null;
+ return p/x[0]>1.004?true:p<x[0]?false:null;
+}
+async function load(m,j){
+ try{
+  const r=await fetch(API+m.t+'-USD/candles?granularity=60');if(!r.ok)throw 0;
+  const d=(await r.json()).slice(0,60).reverse();
+  m.h=d.map(c=>c[4]);m.p=m.h.at(-1);m.at=Date.now();
+  const closed=d.filter(c=>c[0]+60<=Date.now()/1000),last=closed.at(-1)[0];
+  if(S.running&&last!==m.c&&Date.now()/1000-last<300){m.c=last;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));if(s!==null)trade(a,j,s)})}
+  return true;
+ }catch(e){return false}
+}
+async function poll(){
+ let ok=0;
+ for(let j=0;j<9;j++){if(await load(M[j],j))ok++;await new Promise(r=>setTimeout(r,250))}
+ status=ok==9?'Live Coinbase prices, updated '+new Date().toLocaleTimeString():ok+' of 9 markets updated. Retrying; stale markets are not traded.';
+ save();render();setTimeout(poll,10000);
+}
+function spark(h){if(!h.length)return '';const lo=Math.min(...h),r=Math.max(...h)-lo||1;
+ return `<svg viewBox="0 0 59 30" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${h.map((v,i)=>i+','+(28-(v-lo)/r*26)).join(' ')}"/></svg>`}
+function render(){
+ const eq=S.cash+A.reduce((s,a)=>s+a.q.reduce((t,q,j)=>t+q*M[j].p,0),0),ready=A.every(a=>a.q.every((q,j)=>!q||M[j].p));
+ $('total').textContent=ready?'$'+eq.toFixed(2):'…';$('total').className=cls(eq-50);
+ $('sub').textContent=(ready?money(eq-50)+' since $50. ':'')+'Cash $'+S.cash.toFixed(2);
+ $('status').textContent=status;$('run').textContent=S.running?'Pause':'Resume';
+ let o='';
+ if(tab=='markets'){
+  o='<div class="grid">'+M.map(m=>{const c=m.h.length?(m.p/m.h[0]-1)*100:0;return `<div class="mk"><b>${m.n}</b>${m.p?price(m.p):'…'}<div class="${cls(c)}">${c.toFixed(2)}%${spark(m.h)}</div></div>`}).join('')+'</div>';
+  o+='<table><tr><th style="width:92px">Agent</th>'+M.map(m=>`<th>${m.t}</th>`).join('')+'</tr>'+A.map(a=>`<tr><th>${a.n}</th>`+a.q.map(q=>`<td class="${q?'l':''}" aria-label="${q?'holding':'none'}"></td>`).join('')+'</tr>').join('')+'</table><small>Blue means the agent is holding that market.</small>';
+ }else if(tab=='agents'){
+  o=A.map((a,i)=>`<div class="row"><span><b>${a.n}</b><br><small>${a.q.filter(Boolean).length} of 9 held. Closed-trade result:</small></span><span class="${cls(a.pl)}">${money(a.pl)}</span><button data-a="${i}">${a.on?'Stop':'Start'}</button></div>`).join('');
+ }else o=S.log.map(l=>`<div class="row">${l}</div>`).join('')||'<p>No trades yet.</p>';
+ $('view').innerHTML=o;
+ $('nav').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t==tab));
+}
+const stop=a=>{a.q.forEach((q,j)=>trade(a,j,false));a.on=false};
+$('nav').innerHTML=['markets','agents','log'].map(t=>`<button data-t="${t}">${{markets:'Markets',agents:'Agents',log:'Trade log'}[t]}</button>`).join('');
+$('nav').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;location.hash=t;render()}};
+$('run').onclick=()=>{S.running=!S.running;save();render()};
+$('flat').onclick=()=>{A.forEach(stop);save();render()};
+$('reset').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
+$('view').onclick=e=>{const i=e.target.dataset.a;if(i===undefined)return;const a=A[i];a.on?stop(a):a.on=true;save();render()};
+render();poll();
+</script></body></html>
