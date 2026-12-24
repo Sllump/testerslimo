@@ -28,7 +28,7 @@ td.l{background:var(--up)}td.s{background:var(--dn)}
 </style></head><body><main>
 <header><div><small>Practice account</small><div id="total">$50.00</div><small id="sub"></small></div>
 <div><button id="run">Pause</button> <button id="flat">Close all</button></div></header>
-<small>Fake money, no real orders. Assumes a 0.6% fee per trade.</small><br><small id="status"></small>
+<small>Fake money, no real orders. Assumes a 0.6% fee per trade.</small><br><small id="status"></small><br><small id="why"></small>
 <nav id="nav"></nav><section id="view"></section>
 <p><button id="reset">Reset to $50</button></p></main>
 <script>
@@ -52,10 +52,10 @@ function trade(a,j,buy){
 function signal(a,h){
  const x=h.slice(-a.w);if(x.length<a.w)return null;
  const p=x.at(-1),avg=x.reduce((s,v)=>s+v)/x.length,prev=x.slice(0,-1);
- if(a.k==0)return p>avg*1.002?true:p<avg?false:null;
- if(a.k==1)return p<avg*.996?true:p>=avg?false:null;
+ if(a.k==0)return p>avg*1.0005?true:p<avg?false:null;
+ if(a.k==1)return p<avg*.999?true:p>=avg?false:null;
  if(a.k==2)return p>Math.max(...prev)?true:p<Math.min(...prev)?false:null;
- return p/x[0]>1.004?true:p<x[0]?false:null;
+ return p/x[0]>1.001?true:p<x[0]?false:null;
 }
 let heads=[],newsAt=0,fg=null,score=Array(9).fill(0),newsMsg='Loading news…';
 const NAMES=[/bitcoin|\bbtc\b/i,/ethereum|\bether\b/i,/solana/i,/\bxrp\b|ripple/i,/dogecoin/i,/cardano/i,/chainlink/i,/litecoin/i,/pax gold|\bpaxg\b|gold price/i];
@@ -81,10 +81,11 @@ async function load(m,j){
   const d=(await r.json()).slice(0,60).reverse();
   m.h=d.map(c=>c[4]);if(m.ws&&Date.now()-m.ws<10000)m.h[m.h.length-1]=m.p;else m.p=m.h.at(-1);m.at=Date.now();
   const closed=d.filter(c=>c[0]+60<=Date.now()/1000),last=closed.at(-1)[0];
-  if(S.running&&last!==m.c&&Date.now()/1000-last<300){m.c=last;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));let v=s;
+  if(S.running&&last!==m.c&&Date.now()/1000-last<900){m.c=last;m.age=Math.round((Date.now()/1000-last-60)/60);m.buys=0;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));let v=s;
    if(a.k==3){const need=a.w==8?1:a.w==20?2:3;v=!newsOk()?null:score[j]>=need?true:score[j]<0?false:null}
    if(v===true&&newsOk()&&score[j]<0)v=null;
    if(v===true&&fg&&fg.v>80)v=null;
+   if(v===true)m.buys++;
    if(v!==null)trade(a,j,v)})}
   return true;
  }catch(e){return false}
@@ -109,7 +110,8 @@ function render(){
  const eq=S.cash+A.reduce((s,a)=>s+a.q.reduce((t,q,j)=>t+q*M[j].p,0),0),ready=A.every(a=>a.q.every((q,j)=>!q||M[j].p));
  $('total').textContent=ready?'$'+eq.toFixed(2):'…';$('total').className=cls(eq-50);
  $('sub').textContent=(ready?money(eq-50)+' since $50. ':'')+'Cash $'+S.cash.toFixed(2);
- $('status').textContent=status;$('run').textContent=S.running?'Pause':'Resume';
+ $('status').textContent=status;
+ const seen=M.filter(m=>m.age!==undefined);$('why').textContent=!S.running?'Paused: no trading.':seen.length?'Latest check: '+seen.reduce((n,m)=>n+m.buys,0)+' buy signals across '+seen.length+' markets. Newest data is '+Math.max(0,Math.min(...seen.map(m=>m.age)))+' min old.':'No recent candle data checked yet.';$('run').textContent=S.running?'Pause':'Resume';
  let o='';
  if(tab=='markets'){
   o='<div class="grid">'+M.map(m=>{const c=m.h.length?(m.p/m.h[0]-1)*100:0;return `<div class="mk"><b>${m.n}</b>${m.p?price(m.p):'…'}<div class="${cls(c)}">${c.toFixed(2)}%${spark(m.h)}</div></div>`}).join('')+'</div>';
