@@ -73,13 +73,13 @@ async function news(){
   score=NAMES.map(re=>heads.filter(h=>re.test(h.t)).reduce((n,h)=>n+Math.sign(h.s),0));
   newsAt=Date.now();newsMsg='News updated '+new Date().toLocaleTimeString();
  }catch(e){newsMsg='News feed unavailable. News agents wait once headlines are 20 minutes old.'}
- render();setTimeout(news,300000);
+ render();setTimeout(news,120000);
 }
 async function load(m,j){
  try{
   const r=await fetch(API+m.t+'-USD/candles?granularity=60');if(!r.ok)throw 0;
   const d=(await r.json()).slice(0,60).reverse();
-  m.h=d.map(c=>c[4]);m.p=m.h.at(-1);m.at=Date.now();
+  m.h=d.map(c=>c[4]);if(m.ws&&Date.now()-m.ws<10000)m.h[m.h.length-1]=m.p;else m.p=m.h.at(-1);m.at=Date.now();
   const closed=d.filter(c=>c[0]+60<=Date.now()/1000),last=closed.at(-1)[0];
   if(S.running&&last!==m.c&&Date.now()/1000-last<300){m.c=last;A.forEach(a=>{if(!a.on)return;const s=signal(a,closed.map(c=>c[4]));let v=s;
    if(a.k==3){const need=a.w==8?1:a.w==20?2:3;v=!newsOk()?null:score[j]>=need?true:score[j]<0?false:null}
@@ -89,11 +89,19 @@ async function load(m,j){
   return true;
  }catch(e){return false}
 }
+let live=0;
+function stream(){
+ const ws=new WebSocket('wss://ws-feed.exchange.coinbase.com');
+ ws.onopen=()=>ws.send(JSON.stringify({type:'subscribe',product_ids:M.map(m=>m.t+'-USD'),channels:['ticker','heartbeat']}));
+ ws.onmessage=e=>{const d=JSON.parse(e.data);if(d.type!='ticker')return;const m=M.find(x=>x.t+'-USD'==d.product_id);if(!m)return;m.p=+d.price;m.at=m.ws=live=Date.now();if(m.h.length)m.h[m.h.length-1]=m.p};
+ ws.onclose=()=>setTimeout(stream,3000);
+}
+setInterval(()=>{if(Date.now()-live<10000){render();$('status').textContent='Streaming live prices. '+status}},1000);
 async function poll(){
  let ok=0;
  for(let j=0;j<9;j++){if(await load(M[j],j))ok++;await new Promise(r=>setTimeout(r,250))}
- status=ok==9?'Live Coinbase prices, updated '+new Date().toLocaleTimeString():ok+' of 9 markets updated. Retrying; stale markets are not traded.';
- save();render();setTimeout(poll,10000);
+ status=ok==9?'Coinbase candles checked '+new Date().toLocaleTimeString():ok+' of 9 markets updated. Retrying; stale markets are not traded.';
+ save();render();setTimeout(poll,5000);
 }
 function spark(h){if(!h.length)return '';const lo=Math.min(...h),r=Math.max(...h)-lo||1;
  return `<svg viewBox="0 0 59 30" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${h.map((v,i)=>i+','+(28-(v-lo)/r*26)).join(' ')}"/></svg>`}
@@ -121,5 +129,5 @@ $('run').onclick=()=>{S.running=!S.running;save();render()};
 $('flat').onclick=()=>{A.forEach(stop);save();render()};
 $('reset').onclick=()=>{try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
 $('view').onclick=e=>{const i=e.target.dataset.a;if(i===undefined)return;const a=A[i];a.on?stop(a):a.on=true;save();render()};
-render();news();poll();
+render();news();stream();poll();
 </script></body></html>
