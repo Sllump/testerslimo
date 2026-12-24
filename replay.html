@@ -31,8 +31,24 @@ td.l{background:var(--up)}td.s{background:var(--dn)}
 const awake=()=>{if(navigator.wakeLock&&document.visibilityState=='visible')navigator.wakeLock.request('screen').catch(()=>{})};
 document.addEventListener('visibilitychange',awake);document.addEventListener('click',awake);awake();
 const T=['AAPL','MSFT','NVDA','AMZN','TSLA','SPY'],FEE=.0005,SIZE=50/72,$=id=>document.getElementById(id);
-let D,A,cash,i,playing=false,speed=1,log;
-function reset(){cash=50;i=0;log=[];A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([x,w])=>A.push({n:n+' '+x,k,w,q:T.map(()=>0),cost:T.map(()=>0),pl:0,at:[]})))}
+let D,A,cash,halted,i,playing=false,speed=1,log;
+let R,hits,calls;
+function candles(k){
+ const lo=Math.min(...k.map(c=>c[1])),r=Math.max(...k.map(c=>c[2]))-lo||1,y=v=>38-(v-lo)/r*36;
+ return `<svg style="height:40px" viewBox="0 0 ${k.length*4} 40" preserveAspectRatio="none">`+k.map((c,i)=>{const col=c[4]>=c[3]?'#2f9e62':'#e5484d',x=i*4+2;return `<path stroke="${col}" d="M${x} ${y(c[2])}V${y(c[1])}"/><rect fill="${col}" x="${x-1.5}" width="3" y="${y(Math.max(c[3],c[4]))}" height="${Math.max(1,Math.abs(y(c[3])-y(c[4])))}"/>`}).join('')+'</svg>';
+}
+// reads only finished minutes; scores each forecast 30 minutes later
+function read(j){
+ const c=D.s[j].slice(0,i),m=R[j];if(c.length<2)return;
+ const ema=n=>c.reduce((e,x)=>e+(x.c-e)*2/(n+1),c[0].c);
+ const gap=ema(12)/ema(48)-1,a=c.at(-2),b=c.at(-1),body=Math.abs(b.c-b.o);
+ m.trend=gap>.0005?'Rising':gap<-.0005?'Falling':'Sideways';
+ m.pat=a.c<a.o&&b.c>b.o&&b.c>a.o&&b.o<a.c?'Bullish engulfing':a.c>a.o&&b.c<b.o&&b.c<a.o&&b.o>a.c?'Bearish engulfing':body>0&&Math.min(b.o,b.c)-b.l>2*body&&b.h-Math.max(b.o,b.c)<body?'Hammer':'';
+ m.lean=Math.sign((m.trend=='Rising'?1:m.trend=='Falling'?-1:0)+(m.pat=='Bearish engulfing'?-1:m.pat?1:0));
+ if(m.call&&i-m.call.i>=30){if(b.c!==m.call.p){calls++;if(Math.sign(b.c-m.call.p)===m.call.d)hits++}m.call=null}
+ if(!m.call&&m.lean)m.call={i,p:b.c,d:m.lean};
+}
+function reset(){R=T.map(()=>({}));hits=0;calls=0;halted=false;cash=50;i=0;log=[];A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([x,w])=>A.push({n:n+' '+x,k,w,q:T.map(()=>0),cost:T.map(()=>0),pl:0,at:[]})))}
 function signal(a,h){const x=h.slice(-a.w);if(x.length<a.w)return null;const p=x.at(-1),avg=x.reduce((s,v)=>s+v)/x.length,prev=x.slice(0,-1);
  if(a.k==0)return p>avg*1.0025?true:p<avg?false:null;
  if(a.k==1)return p<avg*.995?true:p>=avg?false:null;
@@ -42,10 +58,11 @@ function signal(a,h){const x=h.slice(-a.w);if(x.length<a.w)return null;const p=x
 function step(){
  if(i>=D.n-1){playing=false;return}
  i++;
- D.s.forEach((bars,j)=>{const seen=bars.slice(0,i).map(b=>b.c),p=bars[i].o;
+ D.s.forEach((bars,j)=>{read(j);
+  const seen=bars.slice(0,i).map(b=>b.c),p=bars[i].o;
   A.forEach(a=>{let v=signal(a,seen);
    if(a.q[j]){const down=a.q[j]*seen.at(-1)/a.cost[j]<.98;if(down)v=false;else if(v===false&&i-a.at[j]<30)v=null}
-   if(v===true&&!a.q[j]&&cash>=SIZE){a.q[j]=SIZE*(1-FEE)/p;a.cost[j]=SIZE;a.at[j]=i;cash-=SIZE;log.unshift(bars[i].t+'  '+a.n+' bought '+T[j]+' at '+p.toFixed(2))}
+   if(v===true&&R[j].trend!='Falling'&&!a.q[j]&&cash-SIZE>=25&&!(halted=halted||cash+A.reduce((s,b)=>s+b.q.reduce((t,q,k)=>t+q*D.s[k][i].o,0),0)<=49)){a.q[j]=SIZE*(1-FEE)/p;a.cost[j]=SIZE;a.at[j]=i;cash-=SIZE;log.unshift(bars[i].t+'  '+a.n+' bought '+T[j]+' at '+p.toFixed(2))}
    if(v===false&&a.q[j]){const got=a.q[j]*p*(1-FEE);cash+=got;a.pl+=got-a.cost[j];a.q[j]=0;log.unshift(bars[i].t+'  '+a.n+' sold '+T[j]+' at '+p.toFixed(2))}})});
  log.length=Math.min(log.length,40);
 }
@@ -56,8 +73,8 @@ function render(){
  const eq=cash+A.reduce((s,a)=>s+a.q.reduce((t,q,j)=>t+val(q,j),0),0);
  $('total').textContent='$'+eq.toFixed(2);$('total').className=col(eq-50);
  $('play').textContent=playing?'Pause':'Play';
- $('status').textContent=D.day+', '+D.s[0][i].t+' Eastern'+(i>=D.n-1?'. Day finished.':'');
- $('view').innerHTML='<div class="grid">'+T.map((t,j)=>`<div class="mk"><b>${t}</b>${D.s[j][i].c.toFixed(2)}</div>`).join('')+'</div>'+A.map(a=>{const t=a.pl+a.q.reduce((u,q,j)=>u+(q?val(q,j)-a.cost[j]:0),0);return `<div class="row"><span>${a.n}<br><small>${a.q.filter(Boolean).length} held</small></span><span class="${col(t)}">${money(t)}</span></div>`}).join('')+log.map(l=>`<div class="row"><small>${l}</small></div>`).join('');
+ $('status').textContent=D.day+', '+D.s[0][i].t+' Eastern'+(i>=D.n-1?'. Day finished.':'')+(halted?' Loss brake on.':'');
+ $('view').innerHTML='<p><small>'+(calls?'Forecasts right: '+hits+' of '+calls+'.':'Forecasts are scored after 30 market minutes.')+'</small></p><div class="grid">'+T.map((t,j)=>`<div class="mk"><b>${t}</b>${D.s[j][i].c.toFixed(2)}${candles(D.s[j].slice(Math.max(0,i-29),i+1).map(b=>[0,b.l,b.h,b.o,b.c]))}${R[j].trend?`<small>${R[j].trend}. Forecast: ${R[j].lean>0?'up':R[j].lean<0?'down':'unsure'}${R[j].pat?'<br>'+R[j].pat:''}</small>`:''}</div>`).join('')+'</div>'+A.map(a=>{const t=a.pl+a.q.reduce((u,q,j)=>u+(q?val(q,j)-a.cost[j]:0),0);return `<div class="row"><span>${a.n}<br><small>${a.q.filter(Boolean).length} held</small></span><span class="${col(t)}">${money(t)}</span></div>`}).join('')+log.map(l=>`<div class="row"><small>${l}</small></div>`).join('');
 }
 async function load(){
  const key=$('key').value.trim()||localStorage.getItem('twelveKey');if(!key)return;
@@ -67,7 +84,7 @@ async function load(){
   const r=await fetch('https://api.twelvedata.com/time_series?symbol='+T.join(',')+'&interval=1min&outputsize=1200&apikey='+encodeURIComponent(key));
   const d=await r.json();if(d.status=='error')throw Error(d.message);
   const day=d[T[0]].values.map(v=>v.datetime.slice(0,10)).find(x=>x<today);
-  const maps=T.map(t=>new Map(d[t].values.filter(v=>v.datetime.startsWith(day)).map(v=>[v.datetime.slice(11,16),{t:v.datetime.slice(11,16),o:+v.open,c:+v.close}])));
+  const maps=T.map(t=>new Map(d[t].values.filter(v=>v.datetime.startsWith(day)).map(v=>[v.datetime.slice(11,16),{t:v.datetime.slice(11,16),o:+v.open,h:+v.high,l:+v.low,c:+v.close}])));
   const times=[...maps[0].keys()].filter(x=>maps.every(m=>m.has(x))).sort();
   if(times.length<60)throw Error('Not enough data for '+day);
   D={day,n:times.length,s:maps.map(m=>times.map(x=>m.get(x)))};
