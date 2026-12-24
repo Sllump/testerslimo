@@ -28,21 +28,24 @@ td.l{background:var(--up)}td.s{background:var(--dn)}
 <p><input id="key" type="password" placeholder="Twelve Data API key" style="font:inherit;padding:9px;width:55%"> <button id="load">Load day</button></p>
 <section id="view"></section><p><a href="./" style="color:var(--up)">Back to live trading</a></p></main>
 <script>
+const awake=()=>{if(navigator.wakeLock&&document.visibilityState=='visible')navigator.wakeLock.request('screen').catch(()=>{})};
+document.addEventListener('visibilitychange',awake);document.addEventListener('click',awake);awake();
 const T=['AAPL','MSFT','NVDA','AMZN','TSLA','SPY'],FEE=.0005,SIZE=50/72,$=id=>document.getElementById(id);
 let D,A,cash,i,playing=false,speed=1,log;
-function reset(){cash=50;i=0;log=[];A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([x,w])=>A.push({n:n+' '+x,k,w,q:T.map(()=>0),cost:T.map(()=>0),pl:0})))}
+function reset(){cash=50;i=0;log=[];A=[];['Trend','Reversal','Breakout','Momentum'].forEach((n,k)=>[['fast',8],['mid',20],['slow',45]].forEach(([x,w])=>A.push({n:n+' '+x,k,w,q:T.map(()=>0),cost:T.map(()=>0),pl:0,at:[]})))}
 function signal(a,h){const x=h.slice(-a.w);if(x.length<a.w)return null;const p=x.at(-1),avg=x.reduce((s,v)=>s+v)/x.length,prev=x.slice(0,-1);
- if(a.k==0)return p>avg*1.0005?true:p<avg?false:null;
- if(a.k==1)return p<avg*.999?true:p>=avg?false:null;
- if(a.k==2)return p>Math.max(...prev)?true:p<Math.min(...prev)?false:null;
- return p/x[0]>1.001?true:p<x[0]?false:null}
+ if(a.k==0)return p>avg*1.0025?true:p<avg?false:null;
+ if(a.k==1)return p<avg*.995?true:p>=avg?false:null;
+ if(a.k==2)return p>Math.max(...prev)*1.00125?true:p<Math.min(...prev)*.99875?false:null;
+ return p/x[0]>1.0025?true:p<x[0]?false:null}
 // decide on minutes already finished, fill at the next minute's open
 function step(){
  if(i>=D.n-1){playing=false;return}
  i++;
  D.s.forEach((bars,j)=>{const seen=bars.slice(0,i).map(b=>b.c),p=bars[i].o;
-  A.forEach(a=>{const v=signal(a,seen);
-   if(v===true&&!a.q[j]&&cash>=SIZE){a.q[j]=SIZE*(1-FEE)/p;a.cost[j]=SIZE;cash-=SIZE;log.unshift(bars[i].t+'  '+a.n+' bought '+T[j]+' at '+p.toFixed(2))}
+  A.forEach(a=>{let v=signal(a,seen);
+   if(a.q[j]){const down=a.q[j]*seen.at(-1)/a.cost[j]<.98;if(down)v=false;else if(v===false&&i-a.at[j]<30)v=null}
+   if(v===true&&!a.q[j]&&cash>=SIZE){a.q[j]=SIZE*(1-FEE)/p;a.cost[j]=SIZE;a.at[j]=i;cash-=SIZE;log.unshift(bars[i].t+'  '+a.n+' bought '+T[j]+' at '+p.toFixed(2))}
    if(v===false&&a.q[j]){const got=a.q[j]*p*(1-FEE);cash+=got;a.pl+=got-a.cost[j];a.q[j]=0;log.unshift(bars[i].t+'  '+a.n+' sold '+T[j]+' at '+p.toFixed(2))}})});
  log.length=Math.min(log.length,40);
 }
@@ -72,7 +75,7 @@ async function load(){
  }catch(e){$('status').textContent='Could not load: '+e.message}
 }
 $('load').onclick=load;
-$('play').onclick=()=>{if(!D)return;playing=!playing;render()};
+$('play').onclick=()=>{if(!D)return;if(i>=D.n-1)reset();playing=!playing;render()};
 $('speed').onclick=()=>{speed=speed==1?5:speed==5?20:1;$('speed').textContent=speed+'x'};
 setInterval(()=>{if(!playing)return;for(let n=0;n<speed&&playing;n++)step();render()},1000);
 load();
